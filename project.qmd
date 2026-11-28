@@ -148,7 +148,7 @@ diffs <- per_amount |>
   mutate(diff = eur20 - eur10) |>
   arrange(diff) |>
   mutate(rank = row_number(),
-         direction = if_else(diff < 0, "Negative", "Zero or positive"))
+         direction = if_else(diff < 0, "Spend less under high budget", "Spend more under high budget"))
 
 mean_diff <- mean(diffs$diff, na.rm = TRUE)
 
@@ -161,8 +161,8 @@ hyp3_plot <- ggplot(diffs, aes(x = rank, y = diff, fill = direction)) +
            label = paste0("Mean difference = ", round(mean_diff, 2)),
            colour = palette[6], size = 3.5,
            hjust = 0, vjust = -0.6) +
-  scale_fill_manual(values = c("Negative" = palette[4],
-                               "Zero or positive" = palette[3])) +
+  scale_fill_manual(values = c("Spend less under high budget" = palette[4],
+                               "Spend more under high budget" = palette[3])) +
   scale_y_continuous(
     breaks = seq(-1, 1, by = 1/6),
     labels = c("-1", "-5/6", "-2/3", "-1/2", "-1/3", "-1/6", "0",
@@ -193,8 +193,8 @@ cell_df <- df_long |>
     .groups = "drop"
   )
 
-amount_labels <- c("10" = "Budget: 10€",
-                   "20" = "Budget: 20€")
+amount_labels <- c("10" = "Budget: 10€ (Low budget)",
+                   "20" = "Budget: 20€ (High budget)")
 
 all_plot <- ggplot(cell_df, aes(x = level, y = p, colour = task)) +
   geom_line() +
@@ -208,7 +208,7 @@ all_plot <- ggplot(cell_df, aes(x = level, y = p, colour = task)) +
     labels = c("0", "1/6", "1/3", "1/2", "2/3", "5/6", "1")
   ) +
   labs(x = "Cost (€)", 
-       y = "Proportion answering yes", 
+       y = "Proportion answering yes (Yes-rate)", 
        colour = "Condition",
        title = "Participant responses to budget, leaving cost, and boredom conditions (n=19)") +
   scale_colour_manual(values = c(palette[2], palette[5])) +
@@ -366,7 +366,7 @@ person <- leave_df |>
 
 sixths <- c("0", "1/6", "1/3", "1/2", "2/3", "5/6", "1")
 
-ggplot(person, aes(x = x, y = y)) +
+crous_plot <- ggplot(person, aes(x = x, y = y)) +
   geom_count(colour = palette[2], alpha = 0.8) +
   facet_wrap(~ experiment_task,
              labeller = as_labeller(c(boredom = "Boredom (white screen)",
@@ -377,9 +377,60 @@ ggplot(person, aes(x = x, y = y)) +
   coord_fixed() +
   labs(title = "Frequency plot of responses across experiment and CROUS scenarios (n=19)",
        x = "Experiment: proportion choosing to pay to avoid the wait",
-       y = "CROUS: proportion choosing to not wait for given meal cost") +
+       y = "CROUS: proportion choosing \n to not wait for given meal cost") +
   theme_minimal() +
   theme(panel.grid.minor = element_blank(),
         panel.spacing.x = unit(2, "lines"))
+
+crous_plot
+```
+```{r}
+# leave_df from before: leave = 1 means paid to skip the wait / skipped CROUS
+person <- leave_df |>
+  group_by(id, task, amount) |>
+  summarise(n_leave = sum(leave, na.rm = TRUE), .groups = "drop") |>
+  pivot_wider(names_from = task, values_from = n_leave) |>
+  pivot_longer(c(boredom, devices),
+               names_to = "experiment_task", values_to = "experiment") |>
+  arrange(experiment_task, amount) |>
+  mutate(x = experiment / 3,
+         y = crous / 3,
+         task_label = if_else(experiment_task == "boredom",
+                              "Boredom (white screen)", "Devices allowed"),
+         panel = fct_inorder(paste0(task_label, "\nBudget: ", amount, " Euros")))  # \n = line break
+
+dots <- person |>
+  count(panel, x, y, name = "n_people")
+
+thirds <- c("0", "1/3", "2/3", "1")
+
+lims <- range(dots$n_people)     # lowest and highest count (e.g. 1 and 8)
+
+crous_plot_2 <- ggplot(dots, aes(x = x, y = y, colour = n_people, size = n_people)) +
+  geom_point() +
+  facet_wrap(~ panel, ncol = 2) +
+  scale_colour_gradient(
+    low = palette[1], high = palette[2],
+    limits = lims, breaks = lims, name = "People",
+    guide = guide_colourbar(reverse = TRUE)
+  ) +
+  scale_size_continuous(
+    range = c(4, 10),            # smallest and largest dot sizes
+    limits = lims, breaks = lims, name = "People"
+  ) +
+  scale_x_continuous(limits = c(-0.05, 1.05), breaks = seq(0, 1, by = 1/3), labels = thirds,
+                     expand = expansion(add = 0.1)) +
+  scale_y_continuous(limits = c(-0.05, 1.05), breaks = seq(0, 1, by = 1/3), labels = thirds,
+                     expand = expansion(add = 0.1)) +
+  coord_fixed() +
+  labs(title = "Responses across experiment and CROUS scenarios with \n same given meal cost and cost of leaving experiment (n=19)",
+       x = "Experiment: proportion choosing to pay given cost to avoid the wait",
+       y = "CROUS: proportion choosing \n to not wait for given meal cost") +
+  theme_minimal() +
+  theme(panel.grid.minor = element_blank(),
+        panel.spacing.x = unit(2, "lines"),
+        plot.title.position = "plot")
+
+crous_plot_2
 ```
 
