@@ -217,3 +217,169 @@ all_plot <- ggplot(cell_df, aes(x = level, y = p, colour = task)) +
 
 all_plot
 ```
+
+## Questionnaire Exploratory Analysis 1: correlating everything
+
+```{r}
+# ---- 1. Read with no header, everything as text ----
+raw <- read_csv("C:/Users/liang/OneDrive/Bureau/TSE/Experimental Economics/responses2.csv",          # <- use your actual file name
+                col_names = FALSE,
+                col_types = cols(.default = "c"))
+
+# Rows 1-2 are headers (experiment label, question text); data starts at row 3
+df <- raw[-(1:2), ] |>
+  mutate(across(everything(), str_squish))        # fixes stray double spaces, e.g. "30m  - 1h"
+
+# ---- 2. Name the columns by position ----
+choice_names <- function(task) {
+  paste(task, rep(c(10, 20), each = 3), rep(c(1, 5, 9), times = 2), sep = "_")
+}
+
+new_names <- c(
+  "id",
+  choice_names("boredom"), "boredom_unpleasant", "boredom_seconds",
+  choice_names("devices"), "devices_unpleasant", "devices_seconds",
+  "food_spend", "lunch_time", "housing", "hunger",
+  "crous_eats", "crous_freq", "crous_wait_alone", "crous_wait_friend",
+  choice_names("crous"),
+  "age", "gender"
+)
+
+stopifnot(length(new_names) == ncol(df))          # stops if the column count changes
+names(df) <- new_names
+
+# ---- 3. Parsers for the messy free-text numbers ----
+parse_seconds <- function(x) {
+  x <- str_to_lower(x)
+  m <- str_match(x, "^(\\d+(?:\\.\\d+)?)\\s*(min[a-z]*|sec[a-z]*)?\\s*(\\d+)?$")
+  num   <- as.numeric(m[, 2])
+  unit  <- m[, 3]
+  extra <- as.numeric(m[, 4])
+  case_when(
+    is.na(unit)              ~ num,                         # "30"       -> 30
+    str_starts(unit, "min")  ~ num * 60 + coalesce(extra, 0), # "1 minute" -> 60, "1min30" -> 90
+    str_starts(unit, "sec")  ~ num                          # "30 seconds" -> 30
+  )                                                         # anything else ("?", sentences) -> NA
+}
+
+parse_minutes <- function(x) {
+  x <- str_to_lower(x)
+  m <- str_match(x, "^(\\d+(?:\\.\\d+)?)\\s*([a-z]*)$")
+  num  <- as.numeric(m[, 2])
+  unit <- m[, 3]
+  if_else(str_starts(unit, "h"), num * 60, num)             # "1 hour" -> 60, "25min" -> 25, "15" -> 15
+}
+
+# ---- 4. Clean the columns ----
+df <- df |>
+  mutate(
+    id = as.integer(id),
+    
+    # choices: "Yes, ..." -> 1, "No, ..." -> 0
+    across(matches("^(boredom|devices|crous)_\\d+_\\d+$"),
+           ~ as.integer(str_starts(.x, "Yes"))),
+    
+    # free-text numbers
+    boredom_seconds   = parse_seconds(boredom_seconds),
+    devices_seconds   = parse_seconds(devices_seconds),
+    crous_wait_alone  = parse_minutes(crous_wait_alone),
+    crous_wait_friend = parse_minutes(crous_wait_friend),
+    
+    # ordered categorical questions
+    boredom_unpleasant = factor(boredom_unpleasant, ordered = TRUE,
+                                levels = c("No, it was not unpleasant", "Neutral", "Yes, it was unpleasant")),
+    devices_unpleasant = factor(devices_unpleasant, ordered = TRUE,
+                                levels = c("No, it was not unpleasant", "Neutral", "Yes, it was unpleasant")),
+    food_spend = factor(food_spend, ordered = TRUE,
+                        levels = c("25 Euro or less", "26 - 50 Euro", "51 - 75 Euro",
+                                   "76 - 100 Euro", "More than 100 Euro")),
+    lunch_time = factor(lunch_time, ordered = TRUE,
+                        levels = c("Less than 30 min", "30m - 1h", "1h - 1h 30m")),
+    hunger = factor(hunger, ordered = TRUE,
+                    levels = c("Starving", "Initial hunger", "Neutral",
+                               "Satisfied and comfortably full")),
+    crous_freq = factor(crous_freq, ordered = TRUE,
+                        levels = c("I don't eat at CROUS", "1-3 times per week",
+                                   "4-6 times per week", "Almost everyday")),
+    age = factor(age, ordered = TRUE,
+                 levels = c("20 - 22", "23 - 25", "More than 30")),
+    
+    # plain categories
+    housing    = factor(housing),
+    gender     = factor(gender),
+    crous_eats = as.integer(crous_eats == "Yes")
+  )
+
+# ---- 5. Pivot the three-layer choice columns ----
+main <- df |>
+  select(id, matches("^(boredom|devices|crous)_\\d+_\\d+$")) |>
+  pivot_longer(
+    cols = -id,
+    names_to = c("task", "amount", "level"),
+    names_pattern = "^(boredom|devices|crous)_(\\d+)_(\\d+)$",
+    names_transform = list(amount = as.integer, level = as.integer),
+    values_to = "response"
+  )
+
+# ---- 6. Pivot the two-layer extras (boredom and devices only) ----
+extras <- df |>
+  select(id, matches("^(boredom|devices)_(unpleasant|seconds)$")) |>
+  pivot_longer(
+    cols = -id,
+    names_to = c("task", ".value"),
+    names_sep = "_"
+  )
+
+# ---- 7. Participant-level variables ----
+participants <- df |>
+  select(id, food_spend, lunch_time, housing, hunger,
+         crous_eats, crous_freq, crous_wait_alone, crous_wait_friend,
+         age, gender)
+
+# ---- 8. Join everything ----
+df_long <- main |>
+  left_join(extras, by = c("id", "task")) |>      # crous rows get NA here
+  left_join(participants, by = "id") |>
+  mutate(task = factor(task, levels = c("boredom", "devices", "crous")))
+
+# ---- 9. Checks and save ----
+# glimpse(df_long)
+# table(df_long$task, df_long$response, useNA = "ifany")
+# df |> count(id) |> filter(n > 1)                  # should be empty (no duplicate IDs)
+
+leave_df <- df_long |>
+  mutate(leave = if_else(task == "crous", 1 - response, response),
+         cost  = level)       # 1, 5, 9
+```
+
+
+```{r}
+# leave_df from before: leave = 1 means paid to skip the wait / skipped CROUS
+person <- leave_df |>
+  group_by(id, task) |>
+  summarise(n_leave = sum(leave, na.rm = TRUE), .groups = "drop") |>
+  pivot_wider(names_from = task, values_from = n_leave) |>
+  pivot_longer(c(boredom, devices),
+               names_to = "experiment_task", values_to = "experiment") |>
+  mutate(x = experiment / 6,      # counts out of 6 -> proportions
+         y = crous / 6)
+
+sixths <- c("0", "1/6", "1/3", "1/2", "2/3", "5/6", "1")
+
+ggplot(person, aes(x = x, y = y)) +
+  geom_count(colour = palette[2], alpha = 0.8) +
+  facet_wrap(~ experiment_task,
+             labeller = as_labeller(c(boredom = "Boredom (white screen)",
+                                      devices = "Devices allowed"))) +
+  scale_size_area(max_size = 10, name = "People") +
+  scale_x_continuous(limits = c(-0.05, 1.05), breaks = seq(0, 1, by = 1/6), labels = sixths) +
+  scale_y_continuous(limits = c(-0.05, 1.05), breaks = seq(0, 1, by = 1/6), labels = sixths) +
+  coord_fixed() +
+  labs(title = "Frequency plot of responses across experiment and CROUS scenarios (n=19)",
+       x = "Experiment: proportion choosing to pay to avoid the wait",
+       y = "CROUS: proportion choosing to not wait for given meal cost") +
+  theme_minimal() +
+  theme(panel.grid.minor = element_blank(),
+        panel.spacing.x = unit(2, "lines"))
+```
+
