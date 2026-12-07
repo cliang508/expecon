@@ -1,4 +1,4 @@
-# Code and dataset for Experimental Economics project, M1 TSE
+# Appendices, Code, and Data for Experimental Economics project, M1 TSE
 
 ### Authors: Mira Choi, Carrie Liang, Mehak Rawal
 
